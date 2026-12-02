@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhatsApp Sender</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand"><span class="logo">W</span><div><b>WA Sender</b><small>v{{ version }}</small></div></div>
+    <nav>
+      <a href="#dashboard" data-view="dashboard">Dashboard</a>
+      <a href="#new" data-view="new">New campaign</a>
+      <a href="#history" data-view="history">History</a>
+      <a href="#settings" data-view="settings">Settings</a>
+    </nav>
+    <div class="side-foot"><span id="busyDot" class="dot"></span><span id="busyText">Idle</span></div>
+  </aside>
+
+  <main>
+    <div id="toast" class="toast" hidden></div>
+
+    <!-- ============ DASHBOARD ============ -->
+    <section id="view-dashboard" class="view">
+      <h1>Dashboard</h1>
+      <div class="tiles">
+        <div class="tile"><span>Campaigns</span><b id="stCampaigns">0</b></div>
+        <div class="tile ok"><span>Messages sent</span><b id="stSent">0</b></div>
+        <div class="tile bad"><span>Failed</span><b id="stFailed">0</b></div>
+        <div class="tile"><span>Success rate</span><b id="stRate">-</b></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h3>Last 7 days</h3>
+          <div id="chart" class="chart"></div>
+          <div class="legend"><i class="l-ok"></i>Sent <i class="l-bad"></i>Failed</div>
+        </div>
+        <div class="card">
+          <h3>Sending methods</h3>
+          <div class="conn">
+            <div><b>Own number</b><p id="cPersonalMsg" class="muted"></p></div>
+            <span id="cPersonalPill" class="pill"></span>
+          </div>
+          <div class="conn">
+            <div><b>Company number (Cloud API)</b><p id="cCloudMsg" class="muted"></p></div>
+            <span id="cCloudPill" class="pill"></span>
+          </div>
+          <a class="btn" href="#new">Start a new campaign</a>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Recent campaigns</h3>
+        <table id="recentTbl"></table>
+      </div>
+    </section>
+
+    <!-- ============ NEW CAMPAIGN ============ -->
+    <section id="view-new" class="view" hidden>
+      <h1>New campaign</h1>
+      <div class="card">
+        <h3>1. Upload Excel file</h3>
+        <p class="muted">Columns: <code>SerialNo</code>, <code>MobileNumber</code>, <code>TextToRespond</code>,
+          <code>FilePathToUpload</code> (optional). <a href="/api/template">Download sample file</a></p>
+        <label id="drop" class="drop">
+          <input id="file" type="file" accept=".xlsx,.xlsm" hidden>
+          <span id="dropText">Click to choose an .xlsx file or drag it here</span>
+        </label>
+        <div id="previewBox" hidden>
+          <div class="summary">
+            <span class="pill">Total <b id="pvTotal">0</b></span>
+            <span class="pill ok">Valid <b id="pvValid">0</b></span>
+            <span class="pill bad">Invalid <b id="pvInvalid">0</b></span>
+          </div>
+          <div class="tablewrap"><table id="pvTbl"></table></div>
+        </div>
+      </div>
+
+      <div class="card" id="methodCard" hidden>
+        <h3>2. Choose sending method</h3>
+        <div class="methods">
+          <label class="method"><input type="radio" name="mode" value="personal">
+            <div><b>Own WhatsApp number</b><p class="muted">Free. Runs a hidden browser with your linked WhatsApp. Slow and
+              risky for big batches.</p><span id="mPersonalPill" class="pill"></span></div></label>
+          <label class="method"><input type="radio" name="mode" value="cloud">
+            <div><b>Company number</b><p class="muted">Official WhatsApp Business Cloud API. Stable, no ban risk.
+              Needs a Meta account.</p><span id="mCloudPill" class="pill"></span></div></label>
+          <label class="method"><input type="radio" name="mode" value="dry">
+            <div><b>Dry run (test)</b><p class="muted">Simulates sending. Nothing is sent. Use it to verify your Excel.</p></div></label>
+        </div>
+        <label class="check"><input id="confirm" type="checkbox"> I confirm that the recipients agreed to receive these messages.</label>
+        <button id="startBtn" class="btn primary" disabled>Start sending</button>
+      </div>
+    </section>
+
+    <!-- ============ JOB DETAIL ============ -->
+    <section id="view-job" class="view" hidden>
+      <a href="#history" class="back">&larr; Back to history</a>
+      <h1 id="jobTitle">Campaign</h1>
+      <div class="card">
+        <div class="jobhead">
+          <div><span id="jobStatus" class="pill"></span> <span id="jobMeta" class="muted"></span></div>
+          <div class="actions">
+            <button id="cancelBtn" class="btn danger" hidden>Cancel</button>
+            <a id="reportBtn" class="btn">Download report (.xlsx)</a>
+          </div>
+        </div>
+        <div class="bar"><div id="jobBar"></div></div>
+        <p id="jobCounts" class="muted"></p>
+        <p id="jobError" class="error" hidden></p>
+        <div class="filters">
+          <button class="chip active" data-f="all">All</button>
+          <button class="chip" data-f="SENT">Sent</button>
+          <button class="chip" data-f="FAILED">Failed</button>
+          <button class="chip" data-f="PENDING">Pending</button>
+        </div>
+        <div class="tablewrap tall"><table id="jobTbl"></table></div>
+      </div>
+    </section>
+
+    <!-- ============ HISTORY ============ -->
+    <section id="view-history" class="view" hidden>
+      <h1>History</h1>
+      <div class="card"><table id="histTbl"></table></div>
+    </section>
+
+    <!-- ============ SETTINGS ============ -->
+    <section id="view-settings" class="view" hidden>
+      <h1>Settings</h1>
+      <form id="settingsForm">
+        <div class="card">
+          <h3>General</h3>
+          <div class="form">
+            <label>Default country code<input name="default_country_code" placeholder="91"></label>
+            <label>Attachments base folder (optional)<input name="attachments_dir" placeholder="C:\Files"></label>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Option 1 - Own number</h3>
+          <div class="form">
+            <label class="inline"><input type="checkbox" name="personal.headless"> Run hidden (no browser window)</label>
+            <label>Browser<select name="personal.browser_channel">
+              <option value="chrome">Installed Google Chrome</option>
+              <option value="msedge">Microsoft Edge</option>
+              <option value="">Bundled Chromium</option></select></label>
+            <label>Min delay between messages (sec)<input type="number" step="1" name="personal.min_delay_sec"></label>
+            <label>Max delay (sec)<input type="number" step="1" name="personal.max_delay_sec"></label>
+          </div>
+          <div class="row">
+            <button type="button" id="linkBtn" class="btn">Link WhatsApp (scan QR)</button>
+            <span id="linkMsg" class="muted"></span>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Option 2 - Company number (Cloud API)</h3>
+          <div class="form">
+            <label>Permanent access token<input type="password" name="cloud_api.access_token" autocomplete="off"></label>
+            <label>Phone number ID<input name="cloud_api.phone_number_id"></label>
+            <label>API version<input name="cloud_api.api_version"></label>
+            <label class="inline"><input type="checkbox" name="cloud_api.use_template"> Use approved template (needed to message people first)</label>
+            <label>Template name<input name="cloud_api.template_name"></label>
+            <label>Template language<input name="cloud_api.template_language"></label>
+          </div>
+          <div class="row">
+            <button type="button" id="cloudCheckBtn" class="btn">Test connection</button>
+            <span id="cloudMsg" class="muted"></span>
+          </div>
+        </div>
+        <button class="btn primary" type="submit">Save settings</button>
+      </form>
+    </section>
+  </main>
+</div>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

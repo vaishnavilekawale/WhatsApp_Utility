@@ -1,0 +1,211 @@
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+
+async function api(url, opts = {}) {
+  if (opts.body && !(opts.body instanceof FormData)) {
+    opts.headers = {"Content-Type": "application/json"};
+    opts.body = JSON.stringify(opts.body);
+  }
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function toast(msg, bad) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = "toast" + (bad ? " bad" : ""); t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 4500);
+}
+const modeName = {personal: "Own number", cloud: "Company (API)", dry: "Dry run"};
+const pill = (cls, txt) => `<span class="pill ${esc(cls)}">${esc(txt)}</span>`;
+
+/* ---------------------------------------------------------------- routing */
+let pollTimer = null, currentJob = null, jobFilter = "all", upload = null, status = null;
+
+function route() {
+  const hash = (location.hash || "#dashboard").slice(1);
+  const [view, arg] = hash.split("/");
+  clearInterval(pollTimer);
+  $$(".view").forEach(v => v.hidden = true);
+  $$("nav a").forEach(a => a.classList.toggle("active", a.dataset.view === (view === "job" ? "history" : view)));
+  const el = $("#view-" + view) || $("#view-dashboard");
+  el.hidden = false;
+  if (view === "dashboard" || !$("#view-" + view)) loadDashboard(), pollTimer = setInterval(loadDashboard, 5000);
+  else if (view === "new") refreshStatus();
+  else if (view === "history") loadHistory();
+  else if (view === "settings") loadSettings();
+  else if (view === "job") { currentJob = +arg; loadJob(); pollTimer = setInterval(loadJob, 1500); }
+}
+window.addEventListener("hashchange", route);
+
+/* ------------------------------------------------------------------ status */
+async function refreshStatus() {
+  status = await api("/api/status");
+  $("#busyDot").className = "dot" + (status.busy ? " run" : "");
+  $("#busyText").textContent = status.busy ? "Working..." : "Idle";
+  const set = (id, s) => { const e = $(id); if (e) { e.className = "pill " + (s.ready ? "ok" : "warn"); e.textContent = s.ready ? "Ready" : "Setup needed"; } };
+  set("#cPersonalPill", status.personal); set("#cCloudPill", status.cloud);
+  set("#mPersonalPill", status.personal); set("#mCloudPill", status.cloud);
+  $("#cPersonalMsg").textContent = status.personal.message;
+  $("#cCloudMsg").textContent = status.cloud.message;
+  const lm = $("#linkMsg");
+  if (lm && status.login.message) lm.textContent = status.login.message;
+  return status;
+}
+setInterval(() => refreshStatus().catch(() => {}), 4000);
+
+/* ---------------------------------------------------------------- dashboard */
+async function loadDashboard() {
+  const [s, jobs] = await Promise.all([api("/api/stats"), api("/api/jobs"), refreshStatus()]);
+  $("#stCampaigns").textContent = s.campaigns;
+  $("#stSent").textContent = s.sent;
+  $("#stFailed").textContent = s.failed;
+  $("#stRate").textContent = (s.sent + s.failed) ? Math.round(100 * s.sent / (s.sent + s.failed)) + "%" : "-";
+  // last 7 days bars
+  const days = [];
+  for (let i = 6; i >= 0; i--) { const d = new Date(Date.now() - i * 864e5); days.push(d.toLocaleDateString("en-CA")); }
+  const map = Object.fromEntries(s.daily.map(d => [d.d, d]));
+  const max = Math.max(1, ...days.map(d => (map[d]?.s || 0) + (map[d]?.f || 0)));
+  $("#chart").innerHTML = days.map(d => {
+    const v = map[d] || {s: 0, f: 0}, h = x => (x / max * 130) + "px";
+    return `<div class="col"><span>${v.s + v.f || ""}</span><div class="stack">
+      <div class="s" style="height:${h(v.s)}" title="Sent ${v.s}"></div><div class="f" style="height:${h(v.f)}" title="Failed ${v.f}"></div></div>
+      <span>${d.slice(5)}</span></div>`;
+  }).join("");
+  $("#recentTbl").innerHTML = jobsTable(jobs.slice(0, 5));
+  bindRows($("#recentTbl"));
+}
+
+function jobsTable(jobs, withDelete) {
+  if (!jobs.length) return `<tr><td class="muted">No campaigns yet. Start one from "New campaign".</td></tr>`;
+  return `<tr><th>#</th><th>Date</th><th>File</th><th>Method</th><th>Status</th><th>Sent</th><th>Failed</th><th>Total</th>${withDelete ? "<th></th>" : ""}</tr>` +
+    jobs.map(j => `<tr class="link" data-id="${j.id}"><td>${j.id}</td><td>${esc(j.created_at)}</td><td>${esc(j.input_name)}</td>
+      <td>${esc(modeName[j.mode] || j.mode)}</td><td>${pill(j.status, j.status)}</td><td>${j.sent}</td><td>${j.failed}</td><td>${j.total}</td>
+      ${withDelete ? `<td><button class="chip" data-del="${j.id}">Delete</button></td>` : ""}</tr>`).join("");
+}
+function bindRows(tbl) {
+  $$("tr.link", tbl).forEach(tr => tr.onclick = e => {
+    if (e.target.dataset.del) return;
+    location.hash = "#job/" + tr.dataset.id;
+  });
+  $$("[data-del]", tbl).forEach(b => b.onclick = async () => {
+    if (!confirm("Delete this campaign from history?")) return;
+    try { await api("/api/jobs/" + b.dataset.del, {method: "DELETE"}); loadHistory(); } catch (e) { toast(e.message, true); }
+  });
+}
+
+/* ------------------------------------------------------------------ history */
+async function loadHistory() {
+  $("#histTbl").innerHTML = jobsTable(await api("/api/jobs"), true);
+  bindRows($("#histTbl"));
+}
+
+/* -------------------------------------------------------------- new campaign */
+const drop = $("#drop"), fileInput = $("#file");
+fileInput.onchange = () => fileInput.files[0] && doPreview(fileInput.files[0]);
+["dragover", "dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => e.dataTransfer.files[0] && doPreview(e.dataTransfer.files[0]));
+
+async function doPreview(file) {
+  const fd = new FormData(); fd.append("file", file);
+  $("#dropText").textContent = "Reading " + file.name + "...";
+  try {
+    upload = await api("/api/preview", {method: "POST", body: fd});
+  } catch (e) { upload = null; toast(e.message, true); $("#dropText").textContent = "Click to choose an .xlsx file or drag it here"; return; }
+  $("#dropText").textContent = file.name + "  (click to choose another)";
+  $("#pvTotal").textContent = upload.total; $("#pvValid").textContent = upload.valid; $("#pvInvalid").textContent = upload.invalid;
+  $("#pvTbl").innerHTML = `<tr><th>#</th><th>Mobile</th><th>Text</th><th>File</th><th>Check</th></tr>` +
+    upload.rows.map(r => `<tr><td>${esc(r.serial_no)}</td><td>${esc(r.mobile)}</td><td class="wrap">${esc(r.text)}</td>
+      <td class="wrap">${esc(r.file_path || "")}</td><td>${r.error ? pill("bad", r.error) : pill("ok", "OK")}</td></tr>`).join("");
+  $("#previewBox").hidden = false; $("#methodCard").hidden = false;
+  refreshStatus(); updateStart();
+}
+function updateStart() {
+  const mode = $("input[name=mode]:checked");
+  $("#startBtn").disabled = !(upload && upload.valid > 0 && mode && $("#confirm").checked);
+}
+$$("input[name=mode]").forEach(r => r.onchange = updateStart);
+$("#confirm").onchange = updateStart;
+$("#startBtn").onclick = async () => {
+  const mode = $("input[name=mode]:checked").value;
+  if (mode !== "dry" && status && !status[mode].ready) return toast("This method is not set up yet - open Settings.", true);
+  try {
+    const r = await api("/api/jobs", {method: "POST", body: {mode, upload_id: upload.upload_id, file_name: upload.file_name}});
+    upload = null; $("#previewBox").hidden = true; $("#methodCard").hidden = true; $("#confirm").checked = false;
+    $("#dropText").textContent = "Click to choose an .xlsx file or drag it here"; fileInput.value = "";
+    location.hash = "#job/" + r.job_id;
+  } catch (e) { toast(e.message, true); }
+};
+
+/* ---------------------------------------------------------------- job detail */
+$$(".filters .chip").forEach(c => c.onclick = () => {
+  jobFilter = c.dataset.f; $$(".filters .chip").forEach(x => x.classList.toggle("active", x === c)); loadJob();
+});
+async function loadJob() {
+  let j;
+  try { j = await api("/api/jobs/" + currentJob); } catch (e) { return toast(e.message, true); }
+  $("#jobTitle").textContent = `Campaign #${j.id} - ${j.input_name}`;
+  $("#jobStatus").className = "pill " + j.status; $("#jobStatus").textContent = j.status;
+  $("#jobMeta").textContent = `${modeName[j.mode] || j.mode} | started ${j.created_at}` + (j.finished_at ? ` | finished ${j.finished_at}` : "");
+  const done = j.sent + j.failed;
+  $("#jobBar").style.width = (j.total ? 100 * done / j.total : 0) + "%";
+  $("#jobCounts").textContent = `${j.sent} sent, ${j.failed} failed, ${j.total - done} pending of ${j.total}`;
+  const er = $("#jobError"); er.hidden = !j.error; er.textContent = j.error || "";
+  const running = j.status === "running" || j.status === "queued";
+  $("#cancelBtn").hidden = !running;
+  $("#reportBtn").href = `/api/jobs/${j.id}/report`;
+  const rows = j.messages.filter(m => jobFilter === "all" || m.status === jobFilter);
+  $("#jobTbl").innerHTML = `<tr><th>#</th><th>Mobile</th><th>Text</th><th>Status</th><th>Details</th></tr>` +
+    rows.map(m => `<tr><td>${esc(m.serial_no)}</td><td>${esc(m.mobile)}</td><td class="wrap">${esc(m.text)}${m.file_path ? "<br><span class='muted'>&#128206; " + esc(m.file_path) + "</span>" : ""}</td>
+      <td>${pill(m.status, m.status)}</td><td class="wrap">${esc(m.details)}</td></tr>`).join("");
+  if (!running) clearInterval(pollTimer);
+}
+$("#cancelBtn").onclick = async () => {
+  if (!confirm("Stop this campaign? Unsent rows will be marked as cancelled.")) return;
+  await api(`/api/jobs/${currentJob}/cancel`, {method: "POST"}); toast("Cancelling after the current message...");
+};
+
+/* ------------------------------------------------------------------ settings */
+const form = $("#settingsForm");
+function field(name) { return form.elements[name]; }
+async function loadSettings() {
+  const cfg = await api("/api/settings");
+  $$("[name]", form).forEach(el => {
+    const v = el.name.split(".").reduce((o, k) => o?.[k], cfg);
+    if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? "";
+  });
+  refreshStatus();
+}
+form.onsubmit = async e => {
+  e.preventDefault();
+  const body = {};
+  $$("[name]", form).forEach(el => {
+    const keys = el.name.split("."); let o = body;
+    keys.slice(0, -1).forEach(k => o = o[k] = o[k] || {});
+    o[keys.at(-1)] = el.type === "checkbox" ? el.checked : el.value;
+  });
+  try { await api("/api/settings", {method: "PUT", body}); toast("Settings saved."); loadSettings(); }
+  catch (err) { toast(err.message, true); }
+};
+$("#linkBtn").onclick = async () => {
+  try {
+    await api("/api/personal/login", {method: "POST"});
+    $("#linkMsg").textContent = "A browser window is opening - scan the QR code...";
+    const t = setInterval(async () => {
+      const s = await refreshStatus();
+      if (s.login.state !== "running") { clearInterval(t); toast(s.login.message, s.login.state === "error"); }
+    }, 2000);
+  } catch (e) { toast(e.message, true); }
+};
+$("#cloudCheckBtn").onclick = async () => {
+  $("#cloudMsg").textContent = "Checking...";
+  try {
+    const r = await api("/api/cloud/check", {method: "POST"});
+    $("#cloudMsg").textContent = (r.ok ? "OK - " : "Failed - ") + r.message;
+  } catch (e) { $("#cloudMsg").textContent = e.message; }
+};
+
+route();

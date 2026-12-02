@@ -1,0 +1,26 @@
+# Secrets / local configuration  (NEVER commit your WhatsApp API token)
+config.yaml
+.env
+
+# Runtime data: uploads, reports, database, logs, saved WhatsApp Web login, debug screenshots
+data/
+wa_profile/
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Generated reports (keep sample_input.xlsx)
+report_*.xlsx

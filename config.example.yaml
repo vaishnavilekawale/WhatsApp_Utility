@@ -1,0 +1,24 @@
+# Settings can also be edited from the dashboard (Settings page).
+default_country_code: "91"        # added when the Excel number has only 10 digits
+attachments_dir: ""               # optional base folder for relative FilePathToUpload values
+
+# ---------- Option 1: your own number (free) ----------
+personal:
+  profile_dir: data/wa_profile    # saved WhatsApp Web login
+  headless: true                  # true = no browser window opens while sending
+  browser_channel: chrome         # installed Google Chrome ("msedge" = Edge, "" = bundled Chromium)
+  min_delay_sec: 4                # random wait between messages (lower = faster but riskier)
+  max_delay_sec: 8
+  page_load_timeout_sec: 60
+  debug_screenshots: false        # true = save screenshots to data/debug after file sends
+
+# ---------- Option 2: company number (official WhatsApp Business Cloud API) ----------
+cloud_api:
+  access_token: ""                # permanent token (or set env var WA_CLOUD_TOKEN)
+  phone_number_id: ""
+  api_version: v21.0
+  use_template: false             # true = send approved template (needed to message people first)
+  template_name: hello_world
+  template_language: en
+  retries: 3
+  timeout_sec: 60
