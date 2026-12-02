@@ -44,8 +44,6 @@ window.addEventListener("hashchange", route);
 /* ------------------------------------------------------------------ status */
 async function refreshStatus() {
   status = await api("/api/status");
-  $("#busyDot").className = "dot" + (status.busy ? " run" : "");
-  $("#busyText").textContent = status.busy ? "Working..." : "Idle";
   const set = (id, s) => { const e = $(id); if (e) {
     e.className = "pill " + (s.ready ? "ok" : (s.available === false ? "bad" : "warn"));
     e.textContent = s.ready ? "Ready" : (s.available === false ? "Not available here" : "Setup needed"); } };
@@ -88,11 +86,12 @@ async function loadDashboard() {
 }
 
 function jobsTable(jobs, withDelete) {
-  if (!jobs.length) return `<tr><td class="muted">No campaigns yet. Start one from "New campaign".</td></tr>`;
-  return `<tr><th>#</th><th>Date</th><th>File</th><th>Method</th><th>Status</th><th>Sent</th><th>Failed</th><th>Total</th>${withDelete ? "<th></th>" : ""}</tr>` +
-    jobs.map(j => `<tr class="link" data-id="${j.id}"><td>${j.id}</td><td>${esc(j.created_at)}</td><td>${esc(j.input_name)}</td>
-      <td>${esc(modeName[j.mode] || j.mode)}</td><td>${pill(j.status, j.status)}</td><td>${j.sent}</td><td>${j.failed}</td><td>${j.total}</td>
-      ${withDelete ? `<td><button class="chip" data-del="${j.id}">Delete</button></td>` : ""}</tr>`).join("");
+  if (!jobs.length) return `<tr><td class="muted full">No campaigns yet. Start one from "Send".</td></tr>`;
+  return `<tr class="head"><th>#</th><th>Date</th><th>File</th><th>Method</th><th>Status</th><th>Sent</th><th>Failed</th><th>Total</th>${withDelete ? "<th></th>" : ""}</tr>` +
+    jobs.map(j => `<tr class="link" data-id="${j.id}"><td data-label="Campaign">#${j.id}</td><td data-label="Status">${pill(j.status, j.status)}</td>
+      <td data-label="File" class="full wrap">${esc(j.input_name)}</td><td data-label="Date">${esc(j.created_at)}</td>
+      <td data-label="Method">${esc(modeName[j.mode] || j.mode)}</td><td data-label="Sent">${j.sent}</td><td data-label="Failed">${j.failed}</td>
+      <td data-label="Total">${j.total}</td>${withDelete ? `<td class="full"><button class="chip" data-del="${j.id}">Delete</button></td>` : ""}</tr>`).join("");
 }
 function bindRows(tbl) {
   $$("tr.link", tbl).forEach(tr => tr.onclick = e => {
@@ -129,9 +128,11 @@ async function doPreview(file) {
 }
 function renderPreview() {
   $("#pvTotal").textContent = upload.total; $("#pvValid").textContent = upload.valid; $("#pvInvalid").textContent = upload.invalid;
-  $("#pvTbl").innerHTML = `<tr><th>#</th><th>Mobile</th><th>Text</th><th>File</th><th>Check</th></tr>` +
-    upload.rows.map(r => `<tr><td>${esc(r.serial_no)}</td><td>${esc(r.mobile)}</td><td class="wrap">${esc(r.text)}</td>
-      <td class="wrap">${esc(r.file_path || "")}</td><td>${r.error ? pill("bad", r.error) : pill("ok", "OK")}</td></tr>`).join("");
+  $("#pvTbl").innerHTML = `<tr class="head"><th>#</th><th>Mobile</th><th>Text</th><th>File</th><th>Check</th></tr>` +
+    upload.rows.map(r => `<tr><td data-label="#">${esc(r.serial_no)}</td><td data-label="Mobile">${esc(r.mobile)}</td>
+      <td data-label="Text" class="full wrap">${esc(r.text) || "<span class='muted'>(no text)</span>"}</td>
+      ${r.file_path ? `<td data-label="File" class="full wrap">${esc(r.file_path)}</td>` : "<td class='wrap'></td>"}
+      <td data-label="Check" class="full">${r.error ? pill("bad", r.error) : pill("ok", "OK")}</td></tr>`).join("");
   $("#previewBox").hidden = false; $("#methodCard").hidden = false;
   refreshStatus(); updateStart();
 }
@@ -195,9 +196,11 @@ async function loadJob() {
   $("#cancelBtn").hidden = !running;
   $("#reportBtn").href = `/api/jobs/${j.id}/report`;
   const rows = j.messages.filter(m => jobFilter === "all" || m.status === jobFilter);
-  $("#jobTbl").innerHTML = `<tr><th>#</th><th>Mobile</th><th>Text</th><th>Status</th><th>Details</th></tr>` +
-    rows.map(m => `<tr><td>${esc(m.serial_no)}</td><td>${esc(m.mobile)}</td><td class="wrap">${esc(m.text)}${m.file_path ? "<br><span class='muted'>&#128206; " + esc(m.file_path) + "</span>" : ""}</td>
-      <td>${pill(m.status, m.status)}</td><td class="wrap">${esc(m.details)}</td></tr>`).join("");
+  $("#jobTbl").innerHTML = `<tr class="head"><th>#</th><th>Mobile</th><th>Text</th><th>Status</th><th>Details</th></tr>` +
+    rows.map(m => `<tr><td data-label="#">${esc(m.serial_no)}</td><td data-label="Status">${pill(m.status, m.status)}</td>
+      <td data-label="Mobile" class="full">${esc(m.mobile)}</td>
+      <td data-label="Text" class="full wrap">${esc(m.text)}${m.file_path ? "<br><span class='muted'>&#128206; " + esc(m.file_path) + "</span>" : ""}</td>
+      <td data-label="Details" class="full wrap">${esc(m.details) || "-"}</td></tr>`).join("");
   if (!running) clearInterval(pollTimer);
 }
 $("#cancelBtn").onclick = async () => {

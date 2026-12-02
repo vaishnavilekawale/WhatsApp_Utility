@@ -5,20 +5,22 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0f2a2e">
 <title>WhatsApp Sender</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23128c7e'/%3E%3Ctext x='16' y='23' font-size='20' font-weight='700' text-anchor='middle' fill='white' font-family='Arial'%3EW%3C/text%3E%3C/svg%3E">
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body>
 <div class="layout">
   <aside class="sidebar">
     <div class="brand"><span class="logo">W</span><div><b>WA Sender</b><small>v{{ version }}</small></div></div>
-    <nav>
-      <a href="#dashboard" data-view="dashboard">Dashboard</a>
-      <a href="#new" data-view="new">New campaign</a>
-      <a href="#history" data-view="history">History</a>
-      <a href="#settings" data-view="settings">Settings</a>
+    <nav aria-label="Main">
+      <a href="#dashboard" data-view="dashboard"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v9.5h5v-5h4v5h5V10"/></svg><span class="full">Dashboard</span><span class="short">Home</span></a>
+      <a href="#new" data-view="new"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10.5 13.5"/><path d="M21 3 14.5 21l-4-7.5L3 9.5 21 3Z"/></svg><span class="full">New campaign</span><span class="short">Send</span></a>
+      <a href="#history" data-view="history"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg><span class="full">History</span><span class="short">History</span></a>
+      <a href="#settings" data-view="settings"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg><span class="full">Settings</span><span class="short">Settings</span></a>
     </nav>
-    <div class="side-foot"><span id="busyDot" class="dot"></span><span id="busyText">Idle</span>
-      {% if auth %}<a class="logout" href="/logout">Sign out</a>{% endif %}</div>
+    <div class="side-foot">
+      {% if auth %}<a class="signout" href="/logout" aria-label="Sign out" title="Sign out"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg><span>Sign out</span></a>{% endif %}
+    </div>
   </aside>
 
   <main>
@@ -54,7 +56,7 @@
       </div>
       <div class="card">
         <h3>Recent campaigns</h3>
-        <table id="recentTbl"></table>
+        <table id="recentTbl" class="cards"></table>
       </div>
     </section>
 
@@ -83,7 +85,7 @@
             <span class="pill ok">Valid <b id="pvValid">0</b></span>
             <span class="pill bad">Invalid <b id="pvInvalid">0</b></span>
           </div>
-          <div class="tablewrap"><table id="pvTbl"></table></div>
+          <div class="tablewrap"><table id="pvTbl" class="cards"></table></div>
         </div>
       </div>
 
@@ -125,14 +127,14 @@
           <button class="chip" data-f="FAILED">Failed</button>
           <button class="chip" data-f="PENDING">Pending</button>
         </div>
-        <div class="tablewrap tall"><table id="jobTbl"></table></div>
+        <div class="tablewrap tall"><table id="jobTbl" class="cards"></table></div>
       </div>
     </section>
 
     <!-- ============ HISTORY ============ -->
     <section id="view-history" class="view" hidden>
       <h1>History</h1>
-      <div class="card"><table id="histTbl"></table></div>
+      <div class="card"><table id="histTbl" class="cards"></table></div>
     </section>
 
     <!-- ============ SETTINGS ============ -->
