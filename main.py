@@ -7,9 +7,10 @@
 """
 import argparse
 import logging
+import os
 import sys
 
-from wa_sender.config import ensure_dirs, load_config
+from wa_sender.config import DATA_DIR, ensure_dirs, load_config
 from wa_sender.factory import create_sender
 from wa_sender.runner import run
 
@@ -19,12 +20,12 @@ def main() -> int:
     p.add_argument("--mode", choices=["personal", "cloud", "dry"], required=True)
     p.add_argument("--input", help="Excel file: SerialNo, MobileNumber, TextToRespond, FilePathToUpload")
     p.add_argument("--login", action="store_true", help="personal mode: scan the QR code once")
-    p.add_argument("--report-dir", default="data/reports")
+    p.add_argument("--report-dir", default=os.path.join(DATA_DIR, "reports"))
     args = p.parse_args()
 
     ensure_dirs()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
-                        handlers=[logging.StreamHandler(), logging.FileHandler("data/wa_sender.log", encoding="utf-8")])
+                        handlers=[logging.StreamHandler(), logging.FileHandler(os.path.join(DATA_DIR, "wa_sender.log"), encoding="utf-8")])
     cfg = load_config()
 
     if args.login:

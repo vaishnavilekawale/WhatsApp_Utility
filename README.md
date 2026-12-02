@@ -10,7 +10,7 @@ from a clean web dashboard or the command line. No WhatsApp window needs to be o
 - **Two sending methods** behind one interface
   - **Own number** - free; drives a hidden Chrome with your linked WhatsApp Web session (Playwright).
   - **Company number** - the official **WhatsApp Business Cloud API** (Meta). Stable, no ban risk.
-- **Dashboard** - upload Excel, preview valid/invalid rows, choose method, live progress, **instant cancel**,
+- **Dashboard** - password login, phone-friendly layout, upload Excel, preview valid/invalid rows, choose method, live progress, **instant cancel**,
   campaign history, downloadable `.xlsx` report, settings page.
 - **Safe by design** - invalid rows are skipped and explained; "SENT" is only reported after the message is
   verified (file appears in the chat / API accepts it); failed numbers are detected quickly.
@@ -93,6 +93,36 @@ To start a conversation you need an approved **template** (*Settings -> Use appr
 is passed as template variable `{{1}}`). The free test number accepts 5 recipients; real numbers are billed
 per conversation by Meta.
 
+## Deploy on a website (Render + Neon)
+
+The dashboard can also run as a website (open it from your phone). **Only the Company number (Cloud API)
+method works there**; the Own number method needs a visible browser for the QR code, so run that one on your PC.
+
+1. Push this repo to GitHub.
+2. **Neon** (neon.tech): create a project and copy the connection string (`postgresql://...`).
+3. **Render**: *New -> Blueprint* (uses [`render.yaml`](render.yaml)) or *New -> Web Service* with
+   - Build command: `pip install -r requirements.txt`
+   - Start command: `gunicorn wsgi:app --workers 1 --threads 8 --timeout 120`
+4. Environment variables (Render -> *Environment*):
+
+| Variable | Required | Value |
+|---|---|---|
+| `DASHBOARD_PASSWORD` | **yes** | Login password for the website. The app refuses to start without it. |
+| `DATABASE_URL` | yes | Neon connection string. History **and Settings** are stored here. |
+| `WA_HOSTED` | yes | `1` (Render sets `RENDER` automatically, `WA_HOSTED` also works elsewhere) |
+| `APP_TZ` | recommended | `Asia/Kolkata` so dates are in your time zone |
+| `WA_CLOUD_TOKEN` | optional | Meta permanent token (overrides the Settings page) |
+| `WA_PHONE_NUMBER_ID` | optional | Meta phone number ID (overrides the Settings page) |
+| `SECRET_KEY` | optional | Random string for login cookies (derived from the password if empty) |
+
+Notes for hosted use:
+- The disk of a free Render service is temporary: that is why history and settings go to Neon.
+- Files on **your PC** (`C:\...`) do not exist on the server. In *New campaign -> Attachment files* upload the files
+  and put only the **file name** in the Excel, or put a public `https://` link in `FilePathToUpload`
+  (links work with the Company number method).
+- Keep `--workers 1`: running campaigns live in that process. A free service sleeps when idle; the first
+  request after a pause is slow.
+
 ## Command line
 
 ```bash
@@ -119,11 +149,16 @@ Reports are written to `data/reports/`.
 | `personal.debug_screenshots` | Save screenshots to `data/debug/` |
 | `cloud_api.*` | Token, phone number ID, API version, template settings |
 
+Environment variables: `DASHBOARD_PASSWORD`, `DATABASE_URL`, `WA_HOSTED`, `APP_TZ`, `WA_CLOUD_TOKEN`,
+`WA_PHONE_NUMBER_ID`, `SECRET_KEY`, `PORT`, `HOST` (see *Deploy on a website*).
+
 ## Project structure
 
 ```
 whatsapp_sender_pro/
-├── run.py                    start the dashboard
+├── run.py                    start the dashboard on your PC
+├── wsgi.py                   production entry point (gunicorn)
+├── render.yaml               Render blueprint
 ├── main.py                   command-line interface
 ├── config.example.yaml       settings template (copied to config.yaml on first run)
 ├── requirements.txt
@@ -135,7 +170,7 @@ whatsapp_sender_pro/
 │   ├── models.py             Record, SendResult
 │   ├── excel_io.py           read Excel, write report / template
 │   ├── jobs.py               background campaign runner
-│   ├── storage.py            SQLite history
+│   ├── storage.py            history + settings (SQLite locally, Neon/PostgreSQL when DATABASE_URL is set)
 │   ├── config.py             config load / save
 │   ├── runner.py             CLI runner
 │   ├── providers/

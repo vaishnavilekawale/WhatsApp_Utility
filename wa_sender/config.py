@@ -13,7 +13,10 @@ CONFIG_PATH = os.environ.get("WA_CONFIG") or os.path.join(ROOT, "config.yaml")
 DATA_DIR = os.environ.get("WA_DATA_DIR") or os.path.join(ROOT, "data")  # env overrides are used by tests
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")
 REPORT_DIR = os.path.join(DATA_DIR, "reports")
+ATTACH_DIR = os.path.join(DATA_DIR, "attachments")   # files uploaded from the dashboard
 DB_PATH = os.path.join(DATA_DIR, "wa_sender.db")
+USE_DB = bool((os.environ.get("DATABASE_URL") or "").strip())          # Neon / Postgres in use
+IS_HOSTED = bool(os.environ.get("RENDER") or os.environ.get("WA_HOSTED"))  # running on a web host
 
 DEFAULTS: Dict[str, Any] = {
     "default_country_code": "91",
@@ -71,6 +74,9 @@ def resolve(path: str) -> str:
 
 
 def load_raw() -> dict:
+    if USE_DB:                       # settings live in the database on a hosted server
+        from . import storage
+        return storage.load_settings()
     try:
         with open(CONFIG_PATH, encoding="utf-8") as fh:
             return yaml.safe_load(fh) or {}
@@ -82,8 +88,10 @@ def load_config() -> dict:
     """Defaults + config.yaml (+ env var WA_CLOUD_TOKEN), with absolute paths."""
     cfg = _merge(DEFAULTS, load_raw())
     cfg["personal"]["profile_dir"] = resolve(cfg["personal"]["profile_dir"])
-    if os.environ.get("WA_CLOUD_TOKEN"):
+    if os.environ.get("WA_CLOUD_TOKEN"):            # environment variables win over saved settings
         cfg["cloud_api"]["access_token"] = os.environ["WA_CLOUD_TOKEN"]
+    if os.environ.get("WA_PHONE_NUMBER_ID"):
+        cfg["cloud_api"]["phone_number_id"] = os.environ["WA_PHONE_NUMBER_ID"]
     return cfg
 
 
@@ -113,8 +121,12 @@ def save_settings(changes: dict) -> None:
         p = raw["personal"]
         if p["min_delay_sec"] < 0 or p["max_delay_sec"] < p["min_delay_sec"]:
             raise ValueError("Delay values are invalid (max must be >= min >= 0).")
-        with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
-            yaml.safe_dump(raw, fh, sort_keys=False, allow_unicode=True)
+        if USE_DB:
+            from . import storage
+            storage.save_settings_json(raw)
+        else:
+            with open(CONFIG_PATH, "w", encoding="utf-8") as fh:
+                yaml.safe_dump(raw, fh, sort_keys=False, allow_unicode=True)
 
 
 def ensure_dirs() -> None:
@@ -123,5 +135,5 @@ def ensure_dirs() -> None:
             and os.path.exists(example):
         import shutil
         shutil.copyfile(example, CONFIG_PATH)       # first run: create config.yaml from the template
-    for d in (DATA_DIR, UPLOAD_DIR, REPORT_DIR):
+    for d in (DATA_DIR, UPLOAD_DIR, REPORT_DIR, ATTACH_DIR):
         os.makedirs(d, exist_ok=True)

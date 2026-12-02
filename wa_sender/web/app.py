@@ -1,40 +1,109 @@
-"""Flask dashboard + JSON API."""
+"""Flask dashboard + JSON API (with optional password login for hosted use)."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
+import secrets
+import time
 import uuid
+from datetime import timedelta
 
-from flask import Flask, jsonify, render_template, request, send_file
+from flask import (Flask, jsonify, redirect, render_template, request, send_file,
+                   session, url_for)
 from werkzeug.utils import secure_filename
 
 from .. import __version__, storage
-from ..config import (DATA_DIR, UPLOAD_DIR, ensure_dirs, load_config, save_settings)
+from ..config import (ATTACH_DIR, DATA_DIR, IS_HOSTED, UPLOAD_DIR, USE_DB, ensure_dirs,
+                      load_config, save_settings)
 from ..excel_io import read_rows, write_template
 from ..factory import MODES, create_sender
 from ..jobs import Busy, manager
 
 MASK = "********"
+HOSTED_MSG = ("Not available on a hosted website (needs a visible browser to scan the QR code). "
+              "Run the app on your own PC to use this method.")
 
 
 def create_app() -> Flask:
     ensure_dirs()
     storage.init_db()
     app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = 20 * 1024 * 1024  # 20 MB Excel upload limit
+    app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024   # Excel + attachments upload limit
+
+    # ------------------------------------------------------------------ login
+    password = os.environ.get("DASHBOARD_PASSWORD") or os.environ.get("APP_PASSWORD") or ""
+    auth_enabled = bool(password)
+    if IS_HOSTED and not auth_enabled:
+        raise RuntimeError("DASHBOARD_PASSWORD is not set. A hosted dashboard without a password would let "
+                           "anyone send messages from your number. Set it in the host's environment variables.")
+    app.secret_key = (os.environ.get("SECRET_KEY")
+                      or (hashlib.sha256(("wa-sender:" + password).encode()).hexdigest()
+                          if auth_enabled else secrets.token_hex(16)))
+    app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+                      SESSION_COOKIE_SECURE=IS_HOSTED,
+                      PERMANENT_SESSION_LIFETIME=timedelta(hours=12))
+    if IS_HOSTED:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)   # real client IP / https behind Render
+    failures: dict = {}   # ip -> [count, first_failure_time]
 
     def err(msg, code=400):
         return jsonify({"error": msg}), code
 
+    @app.before_request
+    def guard():
+        if not auth_enabled or request.endpoint in ("login", "static"):
+            return None
+        if session.get("auth"):
+            return None
+        if request.path.startswith("/api/"):
+            return err("Login required", 401)
+        return redirect(url_for("login"))
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if not auth_enabled or session.get("auth"):
+            return redirect(url_for("index"))
+        message = ""
+        if request.method == "POST":
+            ip = request.remote_addr or "?"
+            count, first = failures.get(ip, [0, time.time()])
+            if time.time() - first > 300:
+                count, first = 0, time.time()
+            if count >= 5:
+                message = "Too many wrong attempts. Try again in a few minutes."
+            elif hmac.compare_digest(request.form.get("password", "").encode(), password.encode()):
+                failures.pop(ip, None)
+                session.clear()
+                session["auth"] = True
+                session.permanent = True
+                return redirect(url_for("index"))
+            else:
+                failures[ip] = [count + 1, first]
+                message = "Wrong password."
+        return render_template("login.html", message=message, version=__version__), \
+            (429 if "Too many" in message else 200)
+
+    @app.route("/logout", methods=["GET", "POST"])
+    def logout():
+        session.clear()
+        return redirect(url_for("login") if auth_enabled else url_for("index"))
+
     # ------------------------------------------------------------------ pages
     @app.get("/")
     def index():
-        return render_template("index.html", version=__version__)
+        return render_template("index.html", version=__version__, auth=auth_enabled)
 
     # ----------------------------------------------------------------- status
     @app.get("/api/status")
     def status():
         cfg = load_config()
-        ok_p, msg_p = create_sender("personal", cfg).check()
+        if IS_HOSTED:
+            personal = {"ready": False, "available": False, "message": HOSTED_MSG}
+        else:
+            ok_p, msg_p = create_sender("personal", cfg).check()
+            personal = {"ready": ok_p, "available": True, "message": msg_p}
         c = cfg["cloud_api"]
         configured = bool(c["access_token"] and c["phone_number_id"])
         return jsonify({
@@ -42,8 +111,11 @@ def create_app() -> Flask:
             "busy": manager.busy,
             "current_job": manager.current_job,
             "login": manager.login,
-            "personal": {"ready": ok_p, "message": msg_p},
-            "cloud": {"ready": configured,
+            "hosted": IS_HOSTED,
+            "auth": auth_enabled,
+            "database": "Neon / PostgreSQL" if USE_DB else "SQLite (local file)",
+            "personal": personal,
+            "cloud": {"ready": configured, "available": True,
                       "message": "Token and phone number ID saved" if configured
                       else "Add access token and phone number ID in Settings"},
             "modes": MODES,
@@ -54,6 +126,20 @@ def create_app() -> Flask:
         return jsonify(storage.stats())
 
     # ---------------------------------------------------------------- uploads
+    def build_preview(upload_id: str, file_name: str):
+        path = os.path.join(UPLOAD_DIR, upload_id)
+        cfg = load_config()
+        rows = read_rows(path, cfg["default_country_code"], cfg.get("attachments_dir", ""))
+        return {
+            "upload_id": upload_id,
+            "file_name": file_name,
+            "total": len(rows),
+            "valid": sum(r.valid for r in rows),
+            "invalid": sum(not r.valid for r in rows),
+            "rows": [{"serial_no": r.serial_no, "mobile": r.mobile, "text": r.text,
+                      "file_path": r.file_path, "error": r.error} for r in rows[:500]],
+        }
+
     @app.post("/api/preview")
     def preview():
         f = request.files.get("file")
@@ -64,27 +150,66 @@ def create_app() -> Flask:
         upload_id = f"{uuid.uuid4().hex[:12]}_{secure_filename(f.filename) or 'input.xlsx'}"
         path = os.path.join(UPLOAD_DIR, upload_id)
         f.save(path)
-        cfg = load_config()
         try:
-            rows = read_rows(path, cfg["default_country_code"], cfg.get("attachments_dir", ""))
+            return jsonify(build_preview(upload_id, f.filename))
         except Exception as exc:  # noqa: BLE001
             os.remove(path)
             return err(str(exc))
-        return jsonify({
-            "upload_id": upload_id,
-            "file_name": f.filename,
-            "total": len(rows),
-            "valid": sum(r.valid for r in rows),
-            "invalid": sum(not r.valid for r in rows),
-            "rows": [{"serial_no": r.serial_no, "mobile": r.mobile, "text": r.text,
-                      "file_path": r.file_path, "error": r.error} for r in rows[:500]],
-        })
+
+    @app.get("/api/preview/<upload_id>")
+    def preview_again(upload_id):
+        """Re-check an already uploaded Excel (e.g. after uploading attachments)."""
+        upload_id = os.path.basename(upload_id)
+        if not os.path.isfile(os.path.join(UPLOAD_DIR, upload_id)):
+            return err("Upload the Excel file again.", 404)
+        try:
+            return jsonify(build_preview(upload_id, request.args.get("name") or upload_id))
+        except Exception as exc:  # noqa: BLE001
+            return err(str(exc))
 
     @app.get("/api/template")
     def template():
         path = os.path.join(DATA_DIR, "sample_input.xlsx")
         write_template(path)
         return send_file(path, as_attachment=True, download_name="sample_input.xlsx")
+
+    # ------------------------------------------------------------ attachments
+    def list_attachments():
+        out = []
+        for name in sorted(os.listdir(ATTACH_DIR)):
+            p = os.path.join(ATTACH_DIR, name)
+            if os.path.isfile(p):
+                out.append({"name": name, "size": os.path.getsize(p)})
+        return out
+
+    @app.get("/api/attachments")
+    def attachments():
+        return jsonify(list_attachments())
+
+    @app.post("/api/attachments")
+    def upload_attachments():
+        files = request.files.getlist("files")
+        if not files:
+            return err("Choose one or more files.")
+        saved = []
+        for f in files:
+            if not f.filename:
+                continue
+            name = secure_filename(f.filename)
+            if not name or "." not in name:      # e.g. a name with only non-latin letters
+                ext = os.path.splitext(f.filename)[1] or ".bin"
+                name = f"file_{uuid.uuid4().hex[:6]}{ext}"
+            f.save(os.path.join(ATTACH_DIR, name))
+            saved.append(name)
+        return jsonify({"saved": saved, "files": list_attachments()})
+
+    @app.delete("/api/attachments/<name>")
+    def delete_attachment(name):
+        try:
+            os.remove(os.path.join(ATTACH_DIR, os.path.basename(name)))
+        except OSError:
+            pass
+        return jsonify({"files": list_attachments()})
 
     # ------------------------------------------------------------------- jobs
     @app.post("/api/jobs")
@@ -93,6 +218,8 @@ def create_app() -> Flask:
         mode, upload_id = body.get("mode"), os.path.basename(body.get("upload_id", ""))
         if mode not in MODES:
             return err("Choose a sending method.")
+        if mode == "personal" and IS_HOSTED:
+            return err(HOSTED_MSG)
         path = os.path.join(UPLOAD_DIR, upload_id)
         if not upload_id or not os.path.isfile(path):
             return err("Upload the Excel file again.")
@@ -162,6 +289,8 @@ def create_app() -> Flask:
     # ------------------------------------------------------ connection actions
     @app.post("/api/personal/login")
     def personal_login():
+        if IS_HOSTED:
+            return err(HOSTED_MSG)
         try:
             manager.start_login()
         except Busy as exc:

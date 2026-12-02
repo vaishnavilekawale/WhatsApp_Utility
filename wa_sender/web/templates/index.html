@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f2a2e">
 <title>WhatsApp Sender</title>
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
@@ -16,7 +17,8 @@
       <a href="#history" data-view="history">History</a>
       <a href="#settings" data-view="settings">Settings</a>
     </nav>
-    <div class="side-foot"><span id="busyDot" class="dot"></span><span id="busyText">Idle</span></div>
+    <div class="side-foot"><span id="busyDot" class="dot"></span><span id="busyText">Idle</span>
+      {% if auth %}<a class="logout" href="/logout">Sign out</a>{% endif %}</div>
   </aside>
 
   <main>
@@ -67,6 +69,14 @@
           <input id="file" type="file" accept=".xlsx,.xlsm" hidden>
           <span id="dropText">Click to choose an .xlsx file or drag it here</span>
         </label>
+        <div class="attach">
+          <b>Attachment files (optional)</b>
+          <p class="muted">If your Excel lists file <u>names</u> (e.g. <code>invoice.pdf</code>) upload those files here.
+            Needed when this site runs on a server; on your own PC you can use full paths instead.</p>
+          <label class="btn small"><input id="attFiles" type="file" multiple hidden>Upload files</label>
+          <span id="attMsg" class="muted"></span>
+          <div id="attList" class="attlist"></div>
+        </div>
         <div id="previewBox" hidden>
           <div class="summary">
             <span class="pill">Total <b id="pvTotal">0</b></span>
@@ -128,24 +138,35 @@
     <!-- ============ SETTINGS ============ -->
     <section id="view-settings" class="view" hidden>
       <h1>Settings</h1>
+      <div id="hostNote" class="card note" hidden></div>
       <form id="settingsForm">
         <div class="card">
           <h3>General</h3>
           <div class="form">
-            <label>Default country code<input name="default_country_code" placeholder="91"></label>
-            <label>Attachments base folder (optional)<input name="attachments_dir" placeholder="C:\Files"></label>
+            <label>Default country code
+              <input name="default_country_code" placeholder="91" inputmode="numeric">
+              <small>Added in front of 10-digit numbers. India = 91.</small></label>
+            <label>Attachments base folder (optional)
+              <input name="attachments_dir" placeholder="C:\Files">
+              <small>Only for your own PC: folder where your files are. Then the Excel can hold just the file name.
+                Leave empty on a hosted site (use the Attachments upload instead).</small></label>
           </div>
         </div>
-        <div class="card">
-          <h3>Option 1 - Own number</h3>
+        <div class="card" id="personalCard">
+          <h3>Option 1 - Own number <span class="tag">free</span></h3>
+          <p class="muted">Sends through WhatsApp Web with your own number. Works only when the app runs on your own PC.</p>
           <div class="form">
-            <label class="inline"><input type="checkbox" name="personal.headless"> Run hidden (no browser window)</label>
+            <label class="inline"><input type="checkbox" name="personal.headless"> Run hidden (no browser window)
+              <small>Untick to watch the browser while it sends (useful for debugging).</small></label>
             <label>Browser<select name="personal.browser_channel">
               <option value="chrome">Installed Google Chrome</option>
               <option value="msedge">Microsoft Edge</option>
-              <option value="">Bundled Chromium</option></select></label>
-            <label>Min delay between messages (sec)<input type="number" step="1" name="personal.min_delay_sec"></label>
-            <label>Max delay (sec)<input type="number" step="1" name="personal.max_delay_sec"></label>
+              <option value="">Bundled Chromium</option></select>
+              <small>Chrome is the most reliable with WhatsApp Web.</small></label>
+            <label>Min delay between messages (sec)<input type="number" step="1" name="personal.min_delay_sec">
+              <small>A random wait between min and max is used. Lower = faster but WhatsApp may block the number.</small></label>
+            <label>Max delay (sec)<input type="number" step="1" name="personal.max_delay_sec">
+              <small>Recommended 4 to 8 or more. Keep batches small.</small></label>
           </div>
           <div class="row">
             <button type="button" id="linkBtn" class="btn">Link WhatsApp (scan QR)</button>
@@ -153,14 +174,23 @@
           </div>
         </div>
         <div class="card">
-          <h3>Option 2 - Company number (Cloud API)</h3>
+          <h3>Option 2 - Company number <span class="tag">WhatsApp Cloud API</span></h3>
+          <p class="muted">Official Meta API. Works everywhere (also on a hosted site). Get the values from
+            developers.facebook.com &rarr; your app &rarr; WhatsApp &rarr; API Setup.</p>
           <div class="form">
-            <label>Permanent access token<input type="password" name="cloud_api.access_token" autocomplete="off"></label>
-            <label>Phone number ID<input name="cloud_api.phone_number_id"></label>
-            <label>API version<input name="cloud_api.api_version"></label>
-            <label class="inline"><input type="checkbox" name="cloud_api.use_template"> Use approved template (needed to message people first)</label>
-            <label>Template name<input name="cloud_api.template_name"></label>
-            <label>Template language<input name="cloud_api.template_language"></label>
+            <label>Permanent access token<input type="password" name="cloud_api.access_token" autocomplete="off">
+              <small>Long secret from a System User (not the 24-hour temporary token). It is never shown again.</small></label>
+            <label>Phone number ID<input name="cloud_api.phone_number_id" inputmode="numeric">
+              <small>Digits shown under your sender number in API Setup. This is not the phone number itself.</small></label>
+            <label>API version<input name="cloud_api.api_version">
+              <small>Keep v21.0 unless Meta retires it.</small></label>
+            <label class="inline"><input type="checkbox" name="cloud_api.use_template"> Send an approved template
+              <small>Needed to message people who did not write to you in the last 24 hours. The Excel text is
+                inserted as variable {{1}}.</small></label>
+            <label>Template name<input name="cloud_api.template_name">
+              <small>Exactly as approved in WhatsApp Manager (e.g. hello_world).</small></label>
+            <label>Template language<input name="cloud_api.template_language">
+              <small>Language code of that template: en, en_US, mr, hi ...</small></label>
           </div>
           <div class="row">
             <button type="button" id="cloudCheckBtn" class="btn">Test connection</button>

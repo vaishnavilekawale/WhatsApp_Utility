@@ -9,6 +9,7 @@ async function api(url, opts = {}) {
     opts.body = JSON.stringify(opts.body);
   }
   const r = await fetch(url, opts);
+  if (r.status === 401) { location.href = "/login"; throw new Error("Login required"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
@@ -45,11 +46,19 @@ async function refreshStatus() {
   status = await api("/api/status");
   $("#busyDot").className = "dot" + (status.busy ? " run" : "");
   $("#busyText").textContent = status.busy ? "Working..." : "Idle";
-  const set = (id, s) => { const e = $(id); if (e) { e.className = "pill " + (s.ready ? "ok" : "warn"); e.textContent = s.ready ? "Ready" : "Setup needed"; } };
+  const set = (id, s) => { const e = $(id); if (e) {
+    e.className = "pill " + (s.ready ? "ok" : (s.available === false ? "bad" : "warn"));
+    e.textContent = s.ready ? "Ready" : (s.available === false ? "Not available here" : "Setup needed"); } };
   set("#cPersonalPill", status.personal); set("#cCloudPill", status.cloud);
   set("#mPersonalPill", status.personal); set("#mCloudPill", status.cloud);
   $("#cPersonalMsg").textContent = status.personal.message;
   $("#cCloudMsg").textContent = status.cloud.message;
+  const pr = $("input[name=mode][value=personal]");
+  if (pr) { pr.disabled = status.personal.available === false; if (pr.disabled && pr.checked) { pr.checked = false; updateStart(); } }
+  const pc = $("#personalCard"); if (pc) pc.classList.toggle("disabled", status.personal.available === false);
+  const hn = $("#hostNote");
+  if (hn) { hn.hidden = false; hn.innerHTML = `<b>Running on:</b> ${status.hosted ? "a hosted website" : "your own computer"} &nbsp;|&nbsp; <b>Database:</b> ${esc(status.database)}` +
+      (status.hosted ? "<br><span class='muted'>Settings are stored in the database. Only the Company number method works on a hosted site.</span>" : ""); }
   const lm = $("#linkMsg");
   if (lm && status.login.message) lm.textContent = status.login.message;
   return status;
@@ -116,6 +125,9 @@ async function doPreview(file) {
     upload = await api("/api/preview", {method: "POST", body: fd});
   } catch (e) { upload = null; toast(e.message, true); $("#dropText").textContent = "Click to choose an .xlsx file or drag it here"; return; }
   $("#dropText").textContent = file.name + "  (click to choose another)";
+  renderPreview();
+}
+function renderPreview() {
   $("#pvTotal").textContent = upload.total; $("#pvValid").textContent = upload.valid; $("#pvInvalid").textContent = upload.invalid;
   $("#pvTbl").innerHTML = `<tr><th>#</th><th>Mobile</th><th>Text</th><th>File</th><th>Check</th></tr>` +
     upload.rows.map(r => `<tr><td>${esc(r.serial_no)}</td><td>${esc(r.mobile)}</td><td class="wrap">${esc(r.text)}</td>
@@ -123,6 +135,31 @@ async function doPreview(file) {
   $("#previewBox").hidden = false; $("#methodCard").hidden = false;
   refreshStatus(); updateStart();
 }
+/* ------------------------------------------------------------- attachments */
+const fmtSize = n => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+async function loadAttachments() {
+  try {
+    const files = await api("/api/attachments");
+    $("#attList").innerHTML = files.map(f => `<span class="file"><span>${esc(f.name)}</span> <small>${fmtSize(f.size)}</small>
+      <button type="button" class="x" data-name="${esc(f.name)}" aria-label="Remove">&times;</button></span>`).join("");
+    $$("#attList .x").forEach(b => b.onclick = async () => {
+      await api("/api/attachments/" + encodeURIComponent(b.dataset.name), {method: "DELETE"}); loadAttachments(); recheck(); });
+  } catch (e) { /* login redirect handled in api() */ }
+}
+async function recheck() {
+  if (!upload) return;
+  try { upload = await api(`/api/preview/${encodeURIComponent(upload.upload_id)}?name=${encodeURIComponent(upload.file_name)}`); renderPreview(); }
+  catch (e) { toast(e.message, true); }
+}
+$("#attFiles").onchange = async e => {
+  const fd = new FormData(); [...e.target.files].forEach(f => fd.append("files", f));
+  $("#attMsg").textContent = "Uploading...";
+  try { const r = await api("/api/attachments", {method: "POST", body: fd}); $("#attMsg").textContent = r.saved.length + " file(s) uploaded";
+        loadAttachments(); recheck(); }
+  catch (err) { $("#attMsg").textContent = ""; toast(err.message, true); }
+  e.target.value = "";
+};
+
 function updateStart() {
   const mode = $("input[name=mode]:checked");
   $("#startBtn").disabled = !(upload && upload.valid > 0 && mode && $("#confirm").checked);
@@ -208,4 +245,5 @@ $("#cloudCheckBtn").onclick = async () => {
   } catch (e) { $("#cloudMsg").textContent = e.message; }
 };
 
+loadAttachments();
 route();

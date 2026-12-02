@@ -112,11 +112,13 @@ class CloudApiSender(WhatsAppSender):
             if self.use_template:
                 ids.append(self._send_template(to, record.text))
             if record.file_path:
-                media_id = self._upload_media(record.file_path)
-                kind = self._media_type(guess_mime(record.file_path))
-                media = {"id": media_id}
+                is_url = record.file_path.lower().startswith(("http://", "https://"))
+                name = os.path.basename(record.file_path.split("?")[0]) or "file"
+                kind = self._media_type(guess_mime(name if is_url else record.file_path))
+                # a public https link is handed to Meta as-is; a local file is uploaded first
+                media = {"link": record.file_path} if is_url else {"id": self._upload_media(record.file_path)}
                 if kind == "document":
-                    media["filename"] = os.path.basename(record.file_path)
+                    media["filename"] = name
                 # captions are supported for image / video / document
                 if record.text and not self.use_template and kind != "audio":
                     media["caption"] = record.text

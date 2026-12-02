@@ -1,0 +1,25 @@
+# Render Blueprint - New > Blueprint, pick this repo.
+# The hosted site supports the COMPANY number (Cloud API) method only.
+services:
+  - type: web
+    name: wa-sender
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn wsgi:app --workers 1 --threads 8 --timeout 120
+    healthCheckPath: /login
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.3
+      - key: WA_HOSTED
+        value: "1"
+      - key: APP_TZ
+        value: Asia/Kolkata
+      - key: DASHBOARD_PASSWORD      # choose a long password in the Render dashboard
+        sync: false
+      - key: DATABASE_URL            # Neon connection string
+        sync: false
+      - key: WA_CLOUD_TOKEN          # Meta permanent access token (optional here, can be set in Settings)
+        sync: false
+      - key: WA_PHONE_NUMBER_ID      # Meta phone number ID (optional here)
+        sync: false

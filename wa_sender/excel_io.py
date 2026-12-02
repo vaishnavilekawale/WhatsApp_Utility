@@ -9,6 +9,7 @@ from typing import Iterable, List, Optional
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
+from .config import ATTACH_DIR
 from .models import Record, SendResult
 
 HEADERS = ["SerialNo", "MobileNumber", "TextToRespond", "FilePathToUpload"]
@@ -83,16 +84,21 @@ def read_rows(path: str, default_country_code: str = "91", attachments_dir: str 
             mobile = normalize_mobile(get("mobile"), default_country_code)
             text = _cell_str(get("text"))
             fpath = _cell_str(get("file_path")).strip('"\'').strip() or None   # "Copy as path" adds quotes
-            if fpath and attachments_dir and not os.path.isabs(fpath):
-                fpath = os.path.join(attachments_dir, fpath)
+            is_url = bool(fpath) and fpath.lower().startswith(("http://", "https://"))
+            if fpath and not is_url and not os.path.isabs(fpath):
+                # relative name: look in the configured base folder, then in the dashboard upload folder
+                for base in (attachments_dir, ATTACH_DIR):
+                    if base and os.path.isfile(os.path.join(base, fpath)):
+                        fpath = os.path.join(base, fpath)
+                        break
 
             error = None
             if not (8 <= len(mobile) <= 15):
                 error = f"Invalid mobile number: {_cell_str(get('mobile'))!r}"
             elif not text and not fpath:
                 error = "Both TextToRespond and FilePathToUpload are empty"
-            elif fpath and not os.path.isfile(fpath):
-                error = f"File not found: {fpath}"
+            elif fpath and not is_url and not os.path.isfile(fpath):
+                error = f"File not found: {fpath} (upload it under 'Attachments' or use a full path)"
             out.append(Record(serial, mobile, text, fpath, error))
         return out
     finally:

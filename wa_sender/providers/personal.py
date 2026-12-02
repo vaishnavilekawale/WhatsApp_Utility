@@ -127,6 +127,9 @@ class PersonalNumberSender(WhatsAppSender):
             if not self._first:
                 self._sleep(random.uniform(self.min_delay, self.max_delay))
             self._first = False
+            if record.file_path and record.file_path.lower().startswith(("http://", "https://")):
+                raise RuntimeError("File links (URLs) work only with the Company number method; "
+                                   "use a file on this computer for the Own number method.")
             self._open_chat(record)
             if record.file_path:
                 self._send_file(record)
