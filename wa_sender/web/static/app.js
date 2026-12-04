@@ -56,9 +56,13 @@ async function refreshStatus() {
   const pc = $("#personalCard"); if (pc) pc.classList.toggle("disabled", status.personal.available === false);
   const hn = $("#hostNote");
   if (hn) { hn.hidden = false; hn.innerHTML = `<b>Running on:</b> ${status.hosted ? "a hosted website" : "your own computer"} &nbsp;|&nbsp; <b>Database:</b> ${esc(status.database)}` +
-      (status.hosted ? "<br><span class='muted'>Settings are stored in the database. Only the Company number method works on a hosted site.</span>" : ""); }
+      (status.hosted ? (status.linked_device
+        ? "<br><span class='muted'>Settings and the WhatsApp login are stored in the database. Own number works by scanning a QR code (Settings).</span>"
+        : "<br><span class='muted'>Settings are stored in the database. Only the Company number method works on a hosted site.</span>") : ""); }
   const lm = $("#linkMsg");
   if (lm && status.login.message) lm.textContent = status.login.message;
+  const ub = $("#unlinkBtn"); if (ub) ub.hidden = !(status.linked_device && status.personal.ready);
+  if (lm && status.linked_device && status.personal.ready && !qrTimer) lm.textContent = status.personal.message;
   return status;
 }
 setInterval(() => refreshStatus().catch(() => {}), 4000);
@@ -197,9 +201,10 @@ async function loadJob() {
   $("#reportBtn").href = `/api/jobs/${j.id}/report`;
   const rows = j.messages.filter(m => jobFilter === "all" || m.status === jobFilter);
   $("#jobTbl").innerHTML = `<tr class="head"><th>#</th><th>Mobile</th><th>Text</th><th>Status</th><th>Details</th></tr>` +
-    rows.map(m => `<tr><td data-label="#">${esc(m.serial_no)}</td><td data-label="Status">${pill(m.status, m.status)}</td>
+    rows.map(m => `<tr><td data-label="#">${esc(m.serial_no)}</td>
       <td data-label="Mobile" class="full">${esc(m.mobile)}</td>
       <td data-label="Text" class="full wrap">${esc(m.text)}${m.file_path ? "<br><span class='muted'>&#128206; " + esc(m.file_path) + "</span>" : ""}</td>
+      <td data-label="Status">${pill(m.status, m.status)}</td>
       <td data-label="Details" class="full wrap">${esc(m.details) || "-"}</td></tr>`).join("");
   if (!running) clearInterval(pollTimer);
 }
@@ -230,9 +235,29 @@ form.onsubmit = async e => {
   try { await api("/api/settings", {method: "PUT", body}); toast("Settings saved."); loadSettings(); }
   catch (err) { toast(err.message, true); }
 };
+let qrTimer = null;
+function stopQrPoll() { if (qrTimer) { clearInterval(qrTimer); qrTimer = null; } }
+async function pollLinked() {
+  const st = await api("/api/wa/status");
+  const box = $("#qrBox"), msg = $("#linkMsg");
+  $("#unlinkBtn").hidden = st.state !== "open";
+  if (st.state === "open") {
+    box.hidden = true; msg.textContent = "Linked as +" + (st.me || "?"); stopQrPoll(); refreshStatus(); return st;
+  }
+  if (st.state === "qr" && st.qr) { $("#qrImg").src = st.qr; box.hidden = false; msg.textContent = "Scan the QR code with your phone..."; }
+  else if (st.state === "connecting") { msg.textContent = "Connecting..."; }
+  else { box.hidden = true; msg.textContent = st.error || "Not linked"; if (st.state !== "connecting") stopQrPoll(); }
+  return st;
+}
 $("#linkBtn").onclick = async () => {
   try {
     await api("/api/personal/login", {method: "POST"});
+    if (status && status.linked_device) {
+      $("#linkMsg").textContent = "Starting...";
+      stopQrPoll(); qrTimer = setInterval(() => pollLinked().catch(() => {}), 2000);
+      pollLinked().catch(() => {});
+      return;
+    }
     $("#linkMsg").textContent = "A browser window is opening - scan the QR code...";
     const t = setInterval(async () => {
       const s = await refreshStatus();
@@ -240,6 +265,16 @@ $("#linkBtn").onclick = async () => {
     }, 2000);
   } catch (e) { toast(e.message, true); }
 };
+$("#unlinkBtn").onclick = async () => {
+  if (!confirm("Unlink this WhatsApp number from the server?")) return;
+  try { await api("/api/wa/logout", {method: "POST"}); toast("Unlinked."); $("#unlinkBtn").hidden = true;
+        $("#linkMsg").textContent = "Not linked"; refreshStatus(); }
+  catch (e) { toast(e.message, true); }
+};
+// when the Settings page opens on a hosted site, show the current link state
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#settings" && status && status.linked_device) pollLinked().catch(() => {});
+});
 $("#cloudCheckBtn").onclick = async () => {
   $("#cloudMsg").textContent = "Checking...";
   try {
