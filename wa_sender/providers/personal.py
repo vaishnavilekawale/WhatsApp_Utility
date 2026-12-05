@@ -97,9 +97,17 @@ class PersonalNumberSender(WhatsAppSender):
             if self._pw:
                 self._pw.stop()
 
+    def _forget_link(self) -> None:
+        """The saved login is dead (logged out from the phone): the dashboard must stop saying 'linked'."""
+        try:
+            os.remove(os.path.join(self.profile_dir, LINKED_MARKER))
+        except OSError:
+            pass
+
     def _wait_login(self) -> None:
         page = self.page
         deadline = time.time() + (300 if self.login_mode else 60)
+        qr_seen = 0
         while time.time() < deadline:
             if page.locator(SELECTORS["logged_in"]).count():
                 log.info("WhatsApp Web is logged in.")
@@ -108,6 +116,15 @@ class PersonalNumberSender(WhatsAppSender):
                     with open(os.path.join(self.profile_dir, LINKED_MARKER), "w") as fh:
                         fh.write("linked")
                 return
+            if not self.login_mode:
+                # A QR code on screen in the hidden browser = WhatsApp no longer knows this device
+                # (e.g. "Log out" under Linked devices on the phone). Stop at once, do not wait 60 s.
+                qr_seen = qr_seen + 1 if page.locator(SELECTORS["qr"]).count() else 0
+                if qr_seen >= 4:
+                    self._forget_link()
+                    raise RuntimeError(
+                        "WhatsApp is no longer linked (it was logged out from the phone). "
+                        "Open Settings and click 'Link WhatsApp (scan QR)' again.")
             self._sleep(1)
         if self.login_mode:
             raise RuntimeError("QR code was not scanned within 5 minutes.")
@@ -116,10 +133,23 @@ class PersonalNumberSender(WhatsAppSender):
             "(or run once: python main.py --mode personal --login).")
 
     def check(self):
-        """Cheap check (does not start a browser): has the QR code been scanned before?"""
+        """Cheap check (does not start a browser): has the QR code been scanned before?
+        It cannot know about a logout done on the phone - use check_live() for that."""
         if os.path.isfile(os.path.join(self.profile_dir, LINKED_MARKER)):
             return True, "WhatsApp is linked"
         return False, "Not linked yet - click 'Link WhatsApp' and scan the QR code"
+
+    def check_live(self):
+        """Real check: opens the hidden browser and looks at WhatsApp Web (takes 10-30 seconds)."""
+        if not os.path.isfile(os.path.join(self.profile_dir, LINKED_MARKER)):
+            return self.check()
+        try:
+            self.open()
+            return True, "WhatsApp is linked and logged in"
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+        finally:
+            self.close()
 
     # --------------------------------------------------------------------- send
     def send(self, record: Record) -> SendResult:

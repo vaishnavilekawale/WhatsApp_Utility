@@ -3,13 +3,13 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime
 from typing import Iterable, List, Optional
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
-from .config import ATTACH_DIR
+from . import storage
+from .config import ATTACH_DIR, IS_HOSTED
 from .models import Record, SendResult
 
 HEADERS = ["SerialNo", "MobileNumber", "TextToRespond", "FilePathToUpload"]
@@ -41,6 +41,15 @@ def normalize_mobile(value, default_country_code: str = "91") -> str:
     if len(digits) == 10:                       # local number -> add country code
         digits = default_country_code + digits
     return digits
+
+
+def _inside(path: str, base: str) -> bool:
+    """True when `path` really lies inside `base` (symlinks and ../ resolved)."""
+    try:
+        base_r = os.path.realpath(base)
+        return os.path.commonpath([os.path.realpath(path), base_r]) == base_r
+    except ValueError:
+        return False
 
 
 def _cell_str(value) -> str:
@@ -87,7 +96,8 @@ def read_rows(path: str, default_country_code: str = "91", attachments_dir: str 
             is_url = bool(fpath) and fpath.lower().startswith(("http://", "https://"))
             if fpath and not is_url and not os.path.isabs(fpath):
                 # relative name: look in the configured base folder, then in the dashboard upload folder
-                for base in (attachments_dir, ATTACH_DIR):
+                # on a hosted server ONLY the uploaded-attachments folder may be used
+                for base in ((ATTACH_DIR,) if IS_HOSTED else (attachments_dir, ATTACH_DIR)):
                     if base and os.path.isfile(os.path.join(base, fpath)):
                         fpath = os.path.join(base, fpath)
                         break
@@ -97,6 +107,9 @@ def read_rows(path: str, default_country_code: str = "91", attachments_dir: str 
                 error = f"Invalid mobile number: {_cell_str(get('mobile'))!r}"
             elif not text and not fpath:
                 error = "Both TextToRespond and FilePathToUpload are empty"
+            elif fpath and not is_url and IS_HOSTED and os.path.isabs(fpath) and not _inside(fpath, ATTACH_DIR):
+                error = ("Server paths are not allowed. Upload the file under 'Attachments' and write only its "
+                         "name in the Excel, or use an https:// link")
             elif fpath and not is_url and not os.path.isfile(fpath):
                 error = f"File not found: {fpath} (upload it under 'Attachments' or use a full path)"
             out.append(Record(serial, mobile, text, fpath, error))
@@ -111,7 +124,7 @@ def write_report(results: Iterable[SendResult], out_path: str) -> str:
     ws = wb.active
     ws.title = "Report"
     ws.append(["SerialNo", "MobileNumber", "Status", "Details", "GeneratedAt"])
-    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    now = storage.now()          # honours APP_TZ (e.g. Asia/Kolkata) on a UTC server
     green = PatternFill("solid", fgColor="D9F2E3")
     red = PatternFill("solid", fgColor="FADBD8")
     for c in ws[1]:

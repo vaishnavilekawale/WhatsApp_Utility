@@ -9,6 +9,30 @@ from typing import Any, Dict
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_dotenv(path: str) -> int:
+    """Read KEY=VALUE lines from a .env file into os.environ (existing variables always win).
+    Lets you set DASHBOARD_PASSWORD etc. on your own PC without touching Windows settings."""
+    try:
+        with open(path, encoding="utf-8-sig") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return 0
+    n = 0
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+            n += 1
+    return n
+
+
+load_dotenv(os.path.join(ROOT, ".env"))
 CONFIG_PATH = os.environ.get("WA_CONFIG") or os.path.join(ROOT, "config.yaml")
 DATA_DIR = os.environ.get("WA_DATA_DIR") or os.path.join(ROOT, "data")  # env overrides are used by tests
 UPLOAD_DIR = os.path.join(DATA_DIR, "uploads")

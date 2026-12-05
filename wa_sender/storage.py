@@ -78,6 +78,12 @@ CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    name TEXT PRIMARY KEY,
+    data BYTEA NOT NULL,
+    size INTEGER NOT NULL,
+    created_at TEXT
+);
 """
 
 
@@ -266,6 +272,32 @@ def get_messages(job_id: int) -> List[Dict]:
         return [dict(r) for r in rows]
 
 
+def requeue_failed(job_id: int) -> int:
+    """Put FAILED rows back to PENDING so the campaign can be run again (retry / resume).
+
+    Rows that can never succeed (bad number, nothing to send) stay FAILED.
+    Returns how many rows were queued."""
+    with _conn() as c:
+        rows = _exec(c, "SELECT id, mobile, text, file_path FROM messages WHERE job_id=? AND status='FAILED'",
+                     (job_id,)).fetchall()
+        ids = [(r["id"],) for r in rows
+               if 8 <= len(r["mobile"] or "") <= 15 and ((r["text"] or "").strip() or r["file_path"])]
+        if not ids:
+            return 0
+        sql = _q("UPDATE messages SET status='PENDING', details='Queued for retry', updated_at=? WHERE id=?")
+        data = [(now(), i[0]) for i in ids]
+        if USE_PG:
+            with c.cursor() as cur:
+                cur.executemany(sql, data)
+        else:
+            c.executemany(sql, data)
+        _exec(c, "UPDATE jobs SET status='queued', error=NULL, finished_at=NULL, "
+                 "sent=(SELECT COUNT(*) FROM messages WHERE job_id=? AND status='SENT'), "
+                 "failed=(SELECT COUNT(*) FROM messages WHERE job_id=? AND status='FAILED') WHERE id=?",
+              (job_id, job_id, job_id))
+        return len(ids)
+
+
 def delete_job(job_id: int) -> None:
     with _conn() as c:
         _exec(c, "DELETE FROM jobs WHERE id=?", (job_id,))
@@ -314,3 +346,42 @@ def save_settings_json(data: Dict) -> None:
     with _conn() as c:
         _exec(c, "DELETE FROM app_settings WHERE key=?", ("settings",))
         _exec(c, "INSERT INTO app_settings(key, value) VALUES (?, ?)", ("settings", json.dumps(data)))
+
+
+# -------------------------------------------------------------- attachments
+# Render's free disk is wiped on every restart, so uploaded attachments are also kept in Neon
+# and copied back to the disk when the app starts. (Local PC: the disk is permanent, nothing to do.)
+def save_attachment(name: str, data: bytes) -> None:
+    if not USE_PG:
+        return
+    with _conn() as c:
+        _exec(c, "DELETE FROM attachments WHERE name=?", (name,))
+        _exec(c, "INSERT INTO attachments(name, data, size, created_at) VALUES (?, ?, ?, ?)",
+              (name, data, len(data), now()))
+
+
+def delete_attachment(name: str) -> None:
+    if not USE_PG:
+        return
+    with _conn() as c:
+        _exec(c, "DELETE FROM attachments WHERE name=?", (name,))
+
+
+def restore_attachments(target_dir: str) -> int:
+    """Copy attachments that are in the database but missing on disk. Returns how many were restored."""
+    if not USE_PG:
+        return 0
+    os.makedirs(target_dir, exist_ok=True)
+    restored = 0
+    with _conn() as c:
+        names = [r["name"] for r in _exec(c, "SELECT name FROM attachments").fetchall()]
+        for name in names:
+            path = os.path.join(target_dir, os.path.basename(name))
+            if os.path.isfile(path):
+                continue
+            row = _exec(c, "SELECT data FROM attachments WHERE name=?", (name,)).fetchone()
+            if row:
+                with open(path, "wb") as fh:
+                    fh.write(bytes(row["data"]))
+                restored += 1
+    return restored

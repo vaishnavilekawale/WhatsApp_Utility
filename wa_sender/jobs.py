@@ -59,6 +59,24 @@ class JobManager:
             self._start_thread(self._work, job_id, mode)
             return job_id
 
+    def retry_job(self, job_id: int) -> int:
+        """Run the FAILED rows of a finished campaign again. Returns the number of rows queued."""
+        with self._lock:
+            if self.busy:
+                raise Busy("Another task is running. Wait for it to finish or cancel it.")
+            job = storage.get_job(job_id)
+            if not job:
+                raise ValueError("Campaign not found.")
+            if job["status"] in ("queued", "running"):
+                raise ValueError("This campaign is still running.")
+            n = storage.requeue_failed(job_id)
+            if not n:
+                raise ValueError("Nothing to retry (rows with an invalid number or no content are skipped).")
+            self._stop.clear()
+            self.current_job = job_id
+            self._start_thread(self._work, job_id, job["mode"])
+            return n
+
     def cancel(self) -> None:
         self._stop.set()
 

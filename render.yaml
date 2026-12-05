@@ -7,7 +7,7 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: gunicorn wsgi:app --workers 1 --threads 8 --timeout 120
-    healthCheckPath: /login
+    healthCheckPath: /healthz
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.3
@@ -15,6 +15,10 @@ services:
         value: "1"
       - key: APP_TZ
         value: Asia/Kolkata
+      - key: LOGIN_MAX_ATTEMPTS      # wrong passwords before the lock (default 5)
+        value: "5"
+      - key: LOGIN_LOCK_MINUTES      # how long the lock lasts (default 5)
+        value: "5"
       - key: DASHBOARD_PASSWORD      # choose a long password in the Render dashboard
         sync: false
       - key: DATABASE_URL            # Neon connection string

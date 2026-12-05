@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 import time
@@ -21,6 +22,20 @@ from ..factory import MODES, create_sender
 from ..jobs import Busy, manager
 
 MASK = "********"
+MAX_ATTACHMENT_MB = 16          # per file (files are also stored in Neon on a hosted site)
+
+
+def _env_int(name: str, default: int, minimum: int = 1) -> int:
+    try:
+        return max(minimum, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _fmt_wait(sec: int) -> str:
+    m, s = divmod(max(1, int(sec)), 60)
+    return f"{m} min {s} s" if m else f"{s} s"
+
 HOSTED_MSG = ("Not available on a hosted website (needs a visible browser to scan the QR code). "
               "Run the app on your own PC to use this method.")
 
@@ -28,6 +43,12 @@ HOSTED_MSG = ("Not available on a hosted website (needs a visible browser to sca
 def create_app() -> Flask:
     ensure_dirs()
     storage.init_db()
+    try:
+        n = storage.restore_attachments(ATTACH_DIR)     # Render's disk is empty after every restart
+        if n:
+            logging.getLogger(__name__).info("Restored %d attachment(s) from the database", n)
+    except Exception:  # noqa: BLE001 - never block start-up because of this
+        logging.getLogger(__name__).exception("Could not restore attachments")
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024   # Excel + attachments upload limit
 
@@ -46,14 +67,19 @@ def create_app() -> Flask:
     if IS_HOSTED:
         from werkzeug.middleware.proxy_fix import ProxyFix
         app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)   # real client IP / https behind Render
-    failures: dict = {}   # ip -> [count, first_failure_time]
+    # Login lock-out. Defaults: 5 wrong passwords -> locked for 5 minutes (per IP address).
+    # Change with the environment variables LOGIN_MAX_ATTEMPTS and LOGIN_LOCK_MINUTES.
+    # The counter lives in memory: restarting the service clears every lock.
+    max_fails = _env_int("LOGIN_MAX_ATTEMPTS", 5)
+    lock_sec = _env_int("LOGIN_LOCK_MINUTES", 5) * 60
+    failures: dict = {}   # ip -> {"n": wrong attempts, "first": time, "until": locked until}
 
     def err(msg, code=400):
         return jsonify({"error": msg}), code
 
     @app.before_request
     def guard():
-        if not auth_enabled or request.endpoint in ("login", "static"):
+        if not auth_enabled or request.endpoint in ("login", "static", "healthz"):
             return None
         if session.get("auth"):
             return None
@@ -61,18 +87,29 @@ def create_app() -> Flask:
             return err("Login required", 401)
         return redirect(url_for("login"))
 
+    @app.route("/healthz", methods=["GET", "HEAD"])
+    def healthz():
+        """Tiny public endpoint for keep-alive pings (cron-job.org) and Render's health check.
+        Returns 2 bytes, shows no data and needs no login."""
+        return "ok", 200, {"Content-Type": "text/plain", "Cache-Control": "no-store"}
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
         if not auth_enabled or session.get("auth"):
             return redirect(url_for("index"))
-        message = ""
+        message, wait = "", 0
         if request.method == "POST":
-            ip = request.remote_addr or "?"
-            count, first = failures.get(ip, [0, time.time()])
-            if time.time() - first > 300:
-                count, first = 0, time.time()
-            if count >= 5:
-                message = "Too many wrong attempts. Try again in a few minutes."
+            ip, now = request.remote_addr or "?", time.time()
+            if len(failures) > 1000:                                   # keep the dict small
+                for k in [k for k, v in failures.items() if v["until"] < now and now - v["first"] > lock_sec]:
+                    failures.pop(k, None)
+            rec = failures.get(ip) or {"n": 0, "first": now, "until": 0}
+            if rec["until"] and rec["until"] <= now:                   # lock expired -> fresh start
+                rec = {"n": 0, "first": now, "until": 0}
+            if now - rec["first"] > lock_sec:                          # old failures are forgotten
+                rec = {"n": 0, "first": now, "until": 0}
+            if rec["until"] > now:                                     # still locked (right password too)
+                wait = int(rec["until"] - now) + 1
             elif hmac.compare_digest(request.form.get("password", "").encode(), password.encode()):
                 failures.pop(ip, None)
                 session.clear()
@@ -80,10 +117,17 @@ def create_app() -> Flask:
                 session.permanent = True
                 return redirect(url_for("index"))
             else:
-                failures[ip] = [count + 1, first]
-                message = "Wrong password."
-        return render_template("login.html", message=message, version=__version__), \
-            (429 if "Too many" in message else 200)
+                rec["n"] += 1
+                if rec["n"] >= max_fails:
+                    rec["until"] = now + lock_sec
+                    wait = lock_sec
+                else:
+                    message = f"Wrong password. {max_fails - rec['n']} attempt(s) left."
+                failures[ip] = rec
+            if wait:
+                message = f"Too many wrong attempts. Try again in {_fmt_wait(wait)}."
+        resp = render_template("login.html", message=message, wait=wait, version=__version__)
+        return resp, (429 if wait else 200), ({"Retry-After": str(wait)} if wait else {})
 
     @app.route("/logout", methods=["GET", "POST"])
     def logout():
@@ -199,16 +243,23 @@ def create_app() -> Flask:
             if not name or "." not in name:      # e.g. a name with only non-latin letters
                 ext = os.path.splitext(f.filename)[1] or ".bin"
                 name = f"file_{uuid.uuid4().hex[:6]}{ext}"
-            f.save(os.path.join(ATTACH_DIR, name))
+            data = f.read()
+            if len(data) > MAX_ATTACHMENT_MB * 1024 * 1024:
+                return err(f"'{f.filename}' is larger than {MAX_ATTACHMENT_MB} MB.")
+            with open(os.path.join(ATTACH_DIR, name), "wb") as fh:
+                fh.write(data)
+            storage.save_attachment(name, data)          # survives restarts on Render (Neon)
             saved.append(name)
         return jsonify({"saved": saved, "files": list_attachments()})
 
     @app.delete("/api/attachments/<name>")
     def delete_attachment(name):
+        name = os.path.basename(name)
         try:
-            os.remove(os.path.join(ATTACH_DIR, os.path.basename(name)))
+            os.remove(os.path.join(ATTACH_DIR, name))
         except OSError:
             pass
+        storage.delete_attachment(name)
         return jsonify({"files": list_attachments()})
 
     # ------------------------------------------------------------------- jobs
@@ -248,6 +299,22 @@ def create_app() -> Flask:
         if manager.current_job == job_id:
             manager.cancel()
         return jsonify({"ok": True})
+
+    @app.post("/api/jobs/<int:job_id>/retry")
+    def retry(job_id):
+        """Send the FAILED rows of a finished / interrupted campaign again."""
+        j = storage.get_job(job_id)
+        if not j:
+            return err("Not found", 404)
+        if j["mode"] == "personal" and IS_HOSTED:
+            return err(HOSTED_MSG)
+        try:
+            n = manager.retry_job(job_id)
+        except Busy as exc:
+            return err(str(exc), 409)
+        except ValueError as exc:
+            return err(str(exc))
+        return jsonify({"ok": True, "queued": n})
 
     @app.delete("/api/jobs/<int:job_id>")
     def delete(job_id):
@@ -296,6 +363,16 @@ def create_app() -> Flask:
         except Busy as exc:
             return err(str(exc), 409)
         return jsonify({"ok": True})
+
+    @app.post("/api/personal/check")
+    def personal_check():
+        """Real check of the own-number login (opens the hidden browser, 10-30 s)."""
+        if IS_HOSTED:
+            return err(HOSTED_MSG)
+        if manager.busy:
+            return err("Another task is running. Wait for it to finish.", 409)
+        ok, msg = create_sender("personal", load_config()).check_live()
+        return jsonify({"ok": ok, "message": msg})
 
     @app.post("/api/cloud/check")
     def cloud_check():

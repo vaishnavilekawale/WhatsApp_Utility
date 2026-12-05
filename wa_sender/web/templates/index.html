@@ -3,15 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0f2a2e">
+<meta name="theme-color" content="#0a8f6f">
 <title>WhatsApp Sender</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23128c7e'/%3E%3Ctext x='16' y='23' font-size='20' font-weight='700' text-anchor='middle' fill='white' font-family='Arial'%3EW%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a8f6f'/%3E%3Ctext x='16' y='23' font-size='20' font-weight='700' text-anchor='middle' fill='white' font-family='Arial'%3EW%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
 </head>
 <body>
 <div class="layout">
   <aside class="sidebar">
-    <div class="brand"><span class="logo">W</span><div><b>WA Sender</b><small>v{{ version }}</small></div></div>
+    <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.2 3.6c-.5.4-1.3.1-1.3-.6V16A2.5 2.5 0 0 1 4 13.5v-8Z"/><path d="m9 9.5 2 2 4-4"/></svg></span><div><b>WA Sender</b><small>Bulk messaging &middot; v{{ version }}</small></div></div>
+    <div class="nav-label">Workspace</div>
     <nav aria-label="Main">
       <a href="#dashboard" data-view="dashboard"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v9.5h5v-5h4v5h5V10"/></svg><span class="full">Dashboard</span><span class="short">Home</span></a>
       <a href="#new" data-view="new"><svg class="i" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10.5 13.5"/><path d="M21 3 14.5 21l-4-7.5L3 9.5 21 3Z"/></svg><span class="full">New campaign</span><span class="short">Send</span></a>
@@ -28,12 +31,12 @@
 
     <!-- ============ DASHBOARD ============ -->
     <section id="view-dashboard" class="view">
-      <h1>Dashboard</h1>
+      <div class="page-head"><div><h1>Dashboard</h1><p class="page-sub">Your campaigns and sending status at a glance.</p></div><a class="btn primary" href="#new">+ New campaign</a></div>
       <div class="tiles">
-        <div class="tile"><span>Campaigns</span><b id="stCampaigns">0</b></div>
-        <div class="tile ok"><span>Messages sent</span><b id="stSent">0</b></div>
-        <div class="tile bad"><span>Failed</span><b id="stFailed">0</b></div>
-        <div class="tile"><span>Success rate</span><b id="stRate">-</b></div>
+        <div class="tile"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span><div><span>Campaigns</span><b id="stCampaigns">0</b></div></div>
+        <div class="tile ok"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3 10.5 13.5"/><path d="M21 3 14.5 21l-4-7.5L3 9.5 21 3Z"/></svg></span><div><span>Messages sent</span><b id="stSent">0</b></div></div>
+        <div class="tile bad"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5v.01"/></svg></span><div><span>Failed</span><b id="stFailed">0</b></div></div>
+        <div class="tile info"><span class="ico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h16"/><path d="m8 14 3-3 3 2 5-6"/></svg></span><div><span>Success rate</span><b id="stRate">-</b></div></div>
       </div>
       <div class="grid2">
         <div class="card">
@@ -51,7 +54,7 @@
             <div><b>Company number (Cloud API)</b><p id="cCloudMsg" class="muted"></p></div>
             <span id="cCloudPill" class="pill"></span>
           </div>
-          <a class="btn" href="#new">Start a new campaign</a>
+          <a class="btn block" href="#new">Start a new campaign</a>
         </div>
       </div>
       <div class="card">
@@ -62,14 +65,14 @@
 
     <!-- ============ NEW CAMPAIGN ============ -->
     <section id="view-new" class="view" hidden>
-      <h1>New campaign</h1>
+      <div class="page-head"><div><h1>New campaign</h1><p class="page-sub">Upload your Excel file, check it, then choose how to send.</p></div></div>
       <div class="card">
-        <h3>1. Upload Excel file</h3>
+        <h3><span class="step">1</span> Upload Excel file</h3>
         <p class="muted">Columns: <code>SerialNo</code>, <code>MobileNumber</code>, <code>TextToRespond</code>,
           <code>FilePathToUpload</code> (optional). <a href="/api/template">Download sample file</a></p>
         <label id="drop" class="drop">
           <input id="file" type="file" accept=".xlsx,.xlsm" hidden>
-          <span id="dropText">Click to choose an .xlsx file or drag it here</span>
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span id="dropText">Click to choose an .xlsx file or drag it here</span>
         </label>
         <div class="attach">
           <b>Attachment files (optional)</b>
@@ -90,7 +93,7 @@
       </div>
 
       <div class="card" id="methodCard" hidden>
-        <h3>2. Choose sending method</h3>
+        <h3><span class="step">2</span> Choose sending method</h3>
         <div class="methods">
           <label class="method"><input type="radio" name="mode" value="personal">
             <div><b>Own WhatsApp number</b><p class="muted">Free. Runs a hidden browser with your linked WhatsApp. Slow and
@@ -109,11 +112,12 @@
     <!-- ============ JOB DETAIL ============ -->
     <section id="view-job" class="view" hidden>
       <a href="#history" class="back">&larr; Back to history</a>
-      <h1 id="jobTitle">Campaign</h1>
+      <div class="page-head"><div><h1 id="jobTitle">Campaign</h1></div></div>
       <div class="card">
         <div class="jobhead">
           <div><span id="jobStatus" class="pill"></span> <span id="jobMeta" class="muted"></span></div>
           <div class="actions">
+            <button id="retryBtn" class="btn primary" hidden>Retry failed</button>
             <button id="cancelBtn" class="btn danger" hidden>Cancel</button>
             <a id="reportBtn" class="btn">Download report (.xlsx)</a>
           </div>
@@ -133,13 +137,13 @@
 
     <!-- ============ HISTORY ============ -->
     <section id="view-history" class="view" hidden>
-      <h1>History</h1>
+      <div class="page-head"><div><h1>History</h1><p class="page-sub">All previous campaigns. Tap one to see every message.</p></div></div>
       <div class="card"><table id="histTbl" class="cards"></table></div>
     </section>
 
     <!-- ============ SETTINGS ============ -->
     <section id="view-settings" class="view" hidden>
-      <h1>Settings</h1>
+      <div class="page-head"><div><h1>Settings</h1><p class="page-sub">Sending methods and defaults.</p></div></div>
       <div id="hostNote" class="card note" hidden></div>
       <form id="settingsForm">
         <div class="card">
@@ -172,6 +176,7 @@
           </div>
           <div class="row">
             <button type="button" id="linkBtn" class="btn">Link WhatsApp (scan QR)</button>
+            <button type="button" id="personalCheckBtn" class="btn">Check connection</button>
             <span id="linkMsg" class="muted"></span>
           </div>
         </div>
